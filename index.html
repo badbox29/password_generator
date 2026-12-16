@@ -491,6 +491,17 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg-page);color:var(--text
             <label>Padding length <span class="val" id="mem-pad-val">4</span></label>
             <input type="range" id="mem-pad" min="2" max="8" value="4" oninput="document.getElementById('mem-pad-val').textContent=this.value">
           </div>
+          <div class="field">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+              <label>Word list</label>
+              <label id="mem-novelty-toggle-label" class="novelty-toggle-wrap">
+                <input type="checkbox" id="mem-novelty-mode" onchange="toggleNoveltyMode(this.checked,'mem')">
+                <span class="novelty-toggle-track"></span>
+                <span class="novelty-toggle-label-text">Novelty</span>
+              </label>
+            </div>
+            <select class="wl-select" id="mem-wordlist" onchange="saveSettings()" style="width:100%;"></select>
+          </div>
         </div>
         <!-- Pronounceable mode panel -->
         <div id="pw-panel-pronounceable" style="display:none">
@@ -656,6 +667,17 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg-page);color:var(--text
             <option value="adj-noun-num" selected>Adjective + Noun + Number</option>
             <option value="word-word">Word + Word</option>
           </select>
+        </div>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+            <label>Word list</label>
+            <label id="un-novelty-toggle-label" class="novelty-toggle-wrap">
+              <input type="checkbox" id="un-novelty-mode" onchange="toggleNoveltyMode(this.checked,'un')">
+              <span class="novelty-toggle-track"></span>
+              <span class="novelty-toggle-label-text">Novelty</span>
+            </label>
+          </div>
+          <select class="wl-select" id="un-wordlist" onchange="saveSettings()" style="width:100%;"></select>
         </div>
         <div class="field">
           <label>Quantity <span class="val" id="un-qty-val">15</span></label>
@@ -1629,8 +1651,9 @@ function generatePassword() {
     const padLen  = parseInt(document.getElementById('mem-pad').value);
     const SPEC    = '!@#$%&*';
     const padPool = (useNums ? 10 : 0) + (useSpec ? SPEC.length : 0);
+    const memList = getActiveWordList('mem');
     makeOne = () => {
-      let word = WORD_LIST[randInt(WORD_LIST.length)];
+      let word = memList[randInt(memList.length)];
       if (caps) word = word.charAt(0).toUpperCase() + word.slice(1);
       let pad = '';
       if (padPool > 0) {
@@ -1643,7 +1666,7 @@ function generatePassword() {
       return word + pad;
     };
     // Entropy: 1 word from list + padLen chars from padPool
-    const wordBits = Math.log2(WORD_LIST.length);
+    const wordBits = Math.log2(memList.length);
     const padBits  = padPool > 0 ? padLen * Math.log2(padPool) : 0;
     entropyFn = (_text) => Math.round(wordBits + padBits);
   } else {
@@ -1787,8 +1810,8 @@ function getActiveSep() {
   return document.getElementById('pp-sep').value;
 }
 
-function getActiveWordList() {
-  const sel = document.getElementById('pp-wordlist');
+function getActiveWordList(card = 'pp') {
+  const sel = document.getElementById(card + '-wordlist');
   const val = sel ? sel.value : 'builtin';
 
   // Novelty mode selections
@@ -1945,9 +1968,18 @@ const NOUNS = ['wolf','hawk','raven','fox','bear','lynx','eagle','river','storm'
 // Username word pools. Typed lists (standard + novelty) feed usernames; the hardcoded lists above are the fallback.
 // type = 'adj' | 'n' | undefined (undefined = every word in the typed lists, ignoring type).
 // Only plain letters are used and everything is lowercased so separators and numbers stay unambiguous.
+function selectedWordLists(card) {
+  const sel = document.getElementById(card + '-wordlist'); const val = sel ? sel.value : '';
+  if (val === 'novelty-all') return window._noveltyLists;
+  if (val.startsWith('novelty-group-')) { const k = val.slice(14); return window._noveltyLists.filter(l => noveltyGroupKey(l.name) === k); }
+  if (val === 'all') return window._customLists;
+  if (val.startsWith('standard-group-')) { const k = val.slice(15); return window._customLists.filter(l => standardGroupKey(l.name) === k); }
+  return window._customLists.filter(l => standardGroupKey(l.name) === 'words');
+}
+
 function usernamePool(type) {
   const seen = new Set(); const out = [];
-  for (const lst of [...window._customLists, ...window._noveltyLists]) {
+  for (const lst of selectedWordLists('un')) {
     if (!lst.types) continue;
     for (let i = 0; i < lst.words.length; i++) {
       const w = lst.words[i].toLowerCase();
@@ -1966,7 +1998,8 @@ function generateUsername() {
   const sepChar = document.getElementById('un-sep-char').value || '_';
   const pattern = document.getElementById('un-pattern').value;
   const results = [];
-  const adjTyped = usernamePool('adj'), nounTyped = usernamePool('n'), anyTyped = usernamePool();
+  const adjTyped = usernamePool('adj'), nounTyped = usernamePool('n');
+  const anyTyped = [...new Set(getActiveWordList('un').map(w => w.toLowerCase()).filter(w => /^[a-z]+$/.test(w)))];
   const adjPool = adjTyped.length ? adjTyped : ADJECTIVES;
   const nounPool = nounTyped.length ? nounTyped : NOUNS;
   const anyPool = anyTyped.length ? anyTyped : WORD_LIST;
@@ -2451,7 +2484,8 @@ function renderWordListUI() {
 // ── NOVELTY WORD LISTS ────────────────────────────────────────────────────────
 window._noveltyLists   = [];
 window._noveltyEnabled = false;
-window._noveltyMode    = false;  // whether passphrase card is in novelty mode
+window._noveltyModes   = { pp: false, mem: false, un: false };  // per-card novelty mode
+const WL_CARDS = ['pp','mem','un'];
 
 function switchWlTab(tab) {
   ['standard','novelty'].forEach(t => {
@@ -2460,21 +2494,23 @@ function switchWlTab(tab) {
   });
 }
 
-function toggleNoveltyMode(on) {
-  window._noveltyMode = on;
-  rebuildWordListSelector();
+function toggleNoveltyMode(on, card = 'pp') {
+  window._noveltyModes[card] = on;
+  rebuildWordListSelector(card);
   saveSettings();
 }
 
 function updateNoveltyToggleVisibility() {
-  const label = document.getElementById('novelty-toggle-label');
-  if (label) label.style.display = window._noveltyLists.length > 0 ? 'flex' : 'none';
-  if (window._noveltyMode && window._noveltyLists.length === 0) {
-    window._noveltyMode = false;
-    const cb = document.getElementById('pp-novelty-mode');
-    if (cb) cb.checked = false;
-    rebuildWordListSelector();
-  }
+  WL_CARDS.forEach(card => {
+    const label = document.getElementById(card === 'pp' ? 'novelty-toggle-label' : card + '-novelty-toggle-label');
+    if (label) label.style.display = window._noveltyLists.length > 0 ? 'flex' : 'none';
+    if (window._noveltyModes[card] && window._noveltyLists.length === 0) {
+      window._noveltyModes[card] = false;
+      const cb = document.getElementById(card + '-novelty-mode');
+      if (cb) cb.checked = false;
+      rebuildWordListSelector(card);
+    }
+  });
 }
 
 function renderNoveltyListUI() {
@@ -2591,12 +2627,13 @@ function standardGroupWords(key) {
   return merged;
 }
 
-function rebuildWordListSelector() {
-  const sel = document.getElementById('pp-wordlist'); if (!sel) return;
+function rebuildWordListSelector(card) {
+  if (!card) { WL_CARDS.forEach(rebuildWordListSelector); return; }
+  const sel = document.getElementById(card + '-wordlist'); if (!sel) return;
   const prev = sel.value; sel.innerHTML = '';
   const opt = (val, label) => { const o = document.createElement('option'); o.value = val; o.textContent = label; return o; };
 
-  if (window._noveltyMode && window._noveltyLists.length > 0) {
+  if (window._noveltyModes[card] && window._noveltyLists.length > 0) {
     // Build ordered unique groups preserving first-seen order
     const seen = new Set(); const groups = [];
     for (const lst of window._noveltyLists) {
@@ -2647,7 +2684,7 @@ const SETTINGS_DEFAULTS = {
   pwUpper: true, pwLower: true, pwNums: true, pwSpecial: true, pwNoambig: false,
   pwMode: 'random',   pwFloor: '0',
   ppWords: '4', ppQty: '15',
-  ppCapsMode: 'random', ppExtras: true, ppSep: '-', ppSepRandom: false, ppWordlist: 'standard-group-words', ppFloor: '0',
+  ppCapsMode: 'random', ppExtras: true, ppSep: '-', ppSepRandom: false, ppWordlist: 'standard-group-words', memWordlist: 'standard-group-words', unWordlist: 'standard-group-words', memNoveltyMode: false, unNoveltyMode: false, ppFloor: '0',
   noveltyEnabled: false, noveltyMode: false, noveltyLists: [],
   pinLength: '6', pinQty: '15', pinSpaces: false,
   totpAccount: '', totpIssuer: '',
@@ -2705,6 +2742,8 @@ function collectSettings() {
     ppSep:      document.getElementById('pp-sep').value,
     ppSepRandom: document.getElementById('pp-sep-random').checked,
     ppWordlist: document.getElementById('pp-wordlist') ? document.getElementById('pp-wordlist').value : 'builtin',
+    memWordlist: document.getElementById('mem-wordlist') ? document.getElementById('mem-wordlist').value : undefined,
+    unWordlist:  document.getElementById('un-wordlist')  ? document.getElementById('un-wordlist').value  : undefined,
     ppFloor:    document.getElementById('pp-floor').value,
     pinLength:  document.getElementById('pin-length').value,
     pinQty:     document.getElementById('pin-qty').value,
@@ -2715,7 +2754,9 @@ function collectSettings() {
     generators: gens,
     customLists: window._customLists.map(l => ({ name: l.name, words: l.words, types: l.types || undefined })),
     noveltyEnabled: window._noveltyEnabled,
-    noveltyMode:    window._noveltyMode,
+    noveltyMode:    window._noveltyModes.pp,
+    memNoveltyMode: window._noveltyModes.mem,
+    unNoveltyMode:  window._noveltyModes.un,
     noveltyLists:   window._noveltyLists.map(l => ({ name: l.name, words: l.words, types: l.types || undefined })),
   };
 }
@@ -2760,15 +2801,18 @@ function applySettings(s) {
   // Restore novelty state
   if (s.noveltyLists && Array.isArray(s.noveltyLists)) window._noveltyLists = s.noveltyLists;
   window._noveltyEnabled = s.noveltyEnabled || false;
-  window._noveltyMode    = s.noveltyMode    || false;
-  const novModeCb = document.getElementById('pp-novelty-mode');
-  if (novModeCb) novModeCb.checked = window._noveltyMode;
+  window._noveltyModes = { pp: !!s.noveltyMode, mem: !!s.memNoveltyMode, un: !!s.unNoveltyMode };
+  WL_CARDS.forEach(card => {
+    const cb = document.getElementById(card + '-novelty-mode');
+    if (cb) cb.checked = window._noveltyModes[card];
+  });
   updateNoveltyToggleVisibility();
   rebuildWordListSelector();
-  if (s.ppWordlist) {
-    const sel = document.getElementById('pp-wordlist');
-    if (sel && [...sel.options].some(o => o.value === s.ppWordlist)) sel.value = s.ppWordlist;
-  }
+  [['pp', s.ppWordlist], ['mem', s.memWordlist], ['un', s.unWordlist]].forEach(([card, v]) => {
+    if (!v) return;
+    const sel = document.getElementById(card + '-wordlist');
+    if (sel && [...sel.options].some(o => o.value === v)) sel.value = v;
+  });
 
   // Restore generator visibility
   GENERATOR_IDS.forEach(id => {
