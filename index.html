@@ -426,8 +426,8 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg-page);color:var(--text
         <div class="wl-tab-panel active" id="wl-tab-standard">
           <div class="wl-list" id="wl-list"></div>
           <div class="wl-add-row">
-            <button class="btn-ghost" onclick="document.getElementById('wl-file-input').click()">+ Add list from .txt file</button>
-            <input type="file" id="wl-file-input" accept=".txt" style="display:none" onchange="loadWordListFile(this)">
+            <button class="btn-ghost" onclick="document.getElementById('wl-file-input').click()">+ Add list from .txt or .csv file</button>
+            <input type="file" id="wl-file-input" accept=".txt,.csv" style="display:none" onchange="loadWordListFile(this)">
             <span id="wl-load-status" style="font-size:12px;color:var(--text-muted);"></span>
           </div>
         </div>
@@ -436,8 +436,8 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg-page);color:var(--text
         <div class="wl-tab-panel" id="wl-tab-novelty">
           <div class="wl-list" id="wl-novelty-list"></div>
           <div class="wl-add-row">
-            <button class="btn-ghost" onclick="document.getElementById('wl-novelty-file-input').click()">+ Add list from .txt file</button>
-            <input type="file" id="wl-novelty-file-input" accept=".txt" style="display:none" onchange="loadNoveltyListFile(this)">
+            <button class="btn-ghost" onclick="document.getElementById('wl-novelty-file-input').click()">+ Add list from .txt or .csv file</button>
+            <input type="file" id="wl-novelty-file-input" accept=".txt,.csv" style="display:none" onchange="loadNoveltyListFile(this)">
             <span id="wl-novelty-load-status" style="font-size:12px;color:var(--text-muted);"></span>
           </div>
         </div>
@@ -1942,6 +1942,23 @@ function generatePIN() {
 const ADJECTIVES = ['swift','brave','dark','bright','silent','wild','iron','stone','silver','golden','brave','calm','keen','bold','sharp','cool','deep','vast','pure','lone','free','true','clear','hard','soft','warm','cold','red','blue','grey','jade','amber','coral','azure','teal','rust','oak','pine'];
 const NOUNS = ['wolf','hawk','raven','fox','bear','lynx','eagle','river','storm','forge','blade','shield','arrow','tower','flame','frost','ridge','peak','cliff','vale','grove','haven','tide','crest','dawn','dusk','peak','gale','mist'];
 
+// Username word pools. Typed lists (standard + novelty) feed usernames; the hardcoded lists above are the fallback.
+// type = 'adj' | 'n' | undefined (undefined = every word in the typed lists, ignoring type).
+// Only plain letters are used and everything is lowercased so separators and numbers stay unambiguous.
+function usernamePool(type) {
+  const seen = new Set(); const out = [];
+  for (const lst of [...window._customLists, ...window._noveltyLists]) {
+    if (!lst.types) continue;
+    for (let i = 0; i < lst.words.length; i++) {
+      const w = lst.words[i].toLowerCase();
+      if (!/^[a-z]+$/.test(w) || seen.has(w)) continue;
+      if (type && !(lst.types[i] || '').split(',').includes(type)) continue;
+      seen.add(w); out.push(w);
+    }
+  }
+  return out;
+}
+
 function generateUsername() {
   const qty     = parseInt(document.getElementById('un-qty').value);
   const useNums = document.getElementById('un-nums').checked;
@@ -1949,15 +1966,19 @@ function generateUsername() {
   const sepChar = document.getElementById('un-sep-char').value || '_';
   const pattern = document.getElementById('un-pattern').value;
   const results = [];
+  const adjTyped = usernamePool('adj'), nounTyped = usernamePool('n'), anyTyped = usernamePool();
+  const adjPool = adjTyped.length ? adjTyped : ADJECTIVES;
+  const nounPool = nounTyped.length ? nounTyped : NOUNS;
+  const anyPool = anyTyped.length ? anyTyped : WORD_LIST;
   for (let i = 0; i < qty; i++) {
-    const adj  = ADJECTIVES[randInt(ADJECTIVES.length)];
-    const noun = NOUNS[randInt(NOUNS.length)];
+    const adj  = adjPool[randInt(adjPool.length)];
+    const noun = nounPool[randInt(nounPool.length)];
     const num  = useNums ? (randInt(900) + 10).toString() : '';
     let parts = [];
     if (pattern === 'adj-noun') parts = [adj, noun];
     else if (pattern === 'noun-num') parts = [noun, num].filter(Boolean);
     else if (pattern === 'adj-noun-num') parts = [adj, noun, num].filter(Boolean);
-    else parts = [WORD_LIST[randInt(WORD_LIST.length)], WORD_LIST[randInt(WORD_LIST.length)]];
+    else parts = [anyPool[randInt(anyPool.length)], anyPool[randInt(anyPool.length)]];
     results.push(useSep ? parts.join(sepChar) : parts.join(''));
   }
   window._lastUN = results;
@@ -2420,7 +2441,7 @@ function renderWordListUI() {
     nameInput.addEventListener('blur', commit);
     nameInput.addEventListener('keydown', e => { if (e.key==='Enter') nameInput.blur(); if (e.key==='Escape') { nameInput.value = window._customLists[i].name; nameInput.blur(); } });
     const count = document.createElement('span'); count.className = 'wl-item-count'; count.textContent = lst.words.length.toLocaleString() + ' words';
-    const badge = document.createElement('span'); badge.className = 'wl-item-badge'; badge.textContent = 'custom';
+    const badge = document.createElement('span'); badge.className = 'wl-item-badge'; badge.textContent = lst.types ? 'custom · typed' : 'custom';
     const rm = document.createElement('button'); rm.className = 'wl-remove'; rm.textContent = '✕'; rm.addEventListener('click', () => removeWordList(i));
     row.appendChild(nameInput); row.appendChild(count); row.appendChild(badge); row.appendChild(rm);
     container.appendChild(row);
@@ -2474,7 +2495,7 @@ function renderNoveltyListUI() {
     nameInput.addEventListener('blur', commit);
     nameInput.addEventListener('keydown', e => { if (e.key==='Enter') nameInput.blur(); if (e.key==='Escape') { nameInput.value = window._noveltyLists[i].name; nameInput.blur(); } });
     const count = document.createElement('span'); count.className = 'wl-item-count'; count.textContent = lst.words.length.toLocaleString() + ' words';
-    const badge = document.createElement('span'); badge.className = 'wl-item-badge'; badge.style.cssText = 'background:var(--purple-dim);color:var(--purple);border-color:rgba(167,139,250,.2);'; badge.textContent = 'novelty';
+    const badge = document.createElement('span'); badge.className = 'wl-item-badge'; badge.style.cssText = 'background:var(--purple-dim);color:var(--purple);border-color:rgba(167,139,250,.2);'; badge.textContent = lst.types ? 'novelty · typed' : 'novelty';
     const rm = document.createElement('button'); rm.className = 'wl-remove'; rm.textContent = '✕'; rm.addEventListener('click', () => removeNoveltyList(i));
     row.appendChild(nameInput); row.appendChild(count); row.appendChild(badge); row.appendChild(rm);
     container.appendChild(row);
@@ -2489,14 +2510,31 @@ function removeNoveltyList(idx) {
   saveSettings();
 }
 
+// Parse a word-list file. Plain .txt = one word per line. Typed .csv = word,type[,type...] per line
+// (types: n, v, adj, adv, other). Returns { words, types } — types is null when no line carried a type.
+const WORD_TYPES = ['n','v','adj','adv','other'];
+function parseWordFile(text) {
+  const words = []; const types = []; let anyTyped = false;
+  text.split(/\r?\n/).forEach((line, idx) => {
+    const parts = line.split(',').map(p => p.trim());
+    const w = parts[0];
+    if (!w) return;
+    if (idx === 0 && parts.length > 1 && w.toLowerCase() === 'word') return; // optional header row
+    const t = parts.slice(1).map(p => p.toLowerCase()).filter(p => WORD_TYPES.includes(p));
+    if (t.length) anyTyped = true;
+    words.push(w); types.push(t.join(','));
+  });
+  return { words, types: anyTyped ? types : null };
+}
+
 function loadNoveltyListFile(input) {
   const file = input.files[0]; if (!file) return;
   const status = document.getElementById('wl-novelty-load-status'); status.textContent = 'Loading…';
   const reader = new FileReader();
   reader.onload = e => {
-    const words = e.target.result.split(/\r?\n/).map(w => w.trim()).filter(w => w.length > 0);
+    const { words, types } = parseWordFile(e.target.result);
     if (words.length < 20) { status.textContent = '✗ Too few words (min 20)'; setTimeout(() => status.textContent = '', 3000); }
-    else { window._noveltyLists.push({ name: file.name.replace(/\.txt$/i,''), words }); renderNoveltyListUI(); rebuildWordListSelector(); updateNoveltyToggleVisibility(); saveSettings(); status.textContent = `✓ ${words.length.toLocaleString()} words loaded`; setTimeout(() => status.textContent = '', 3000); }
+    else { window._noveltyLists.push({ name: file.name.replace(/\.(txt|csv)$/i,''), words, types }); renderNoveltyListUI(); rebuildWordListSelector(); updateNoveltyToggleVisibility(); saveSettings(); status.textContent = `✓ ${words.length.toLocaleString()} words loaded${types ? ' (typed)' : ''}`; setTimeout(() => status.textContent = '', 3000); }
     input.value = '';
   };
   reader.readAsText(file);
@@ -2508,9 +2546,9 @@ function loadWordListFile(input) {
   const status = document.getElementById('wl-load-status'); status.textContent = 'Loading…';
   const reader = new FileReader();
   reader.onload = e => {
-    const words = e.target.result.split(/\r?\n/).map(w => w.trim()).filter(w => w.length > 0);
+    const { words, types } = parseWordFile(e.target.result);
     if (words.length < 20) { status.textContent = '✗ Too few words (min 20)'; setTimeout(() => status.textContent = '', 3000); }
-    else { window._customLists.push({ name: file.name.replace(/\.txt$/i,''), words }); renderWordListUI(); rebuildWordListSelector(); saveSettings(); status.textContent = `✓ ${words.length.toLocaleString()} words loaded`; setTimeout(() => status.textContent = '', 3000); }
+    else { window._customLists.push({ name: file.name.replace(/\.(txt|csv)$/i,''), words, types }); renderWordListUI(); rebuildWordListSelector(); saveSettings(); status.textContent = `✓ ${words.length.toLocaleString()} words loaded${types ? ' (typed)' : ''}`; setTimeout(() => status.textContent = '', 3000); }
     input.value = '';
   };
   reader.readAsText(file);
@@ -2675,10 +2713,10 @@ function collectSettings() {
     totpIssuer:  document.getElementById('totp-issuer').value,
     darkMode:   !document.body.classList.contains('light'),
     generators: gens,
-    customLists: window._customLists.map(l => ({ name: l.name, words: l.words })),
+    customLists: window._customLists.map(l => ({ name: l.name, words: l.words, types: l.types || undefined })),
     noveltyEnabled: window._noveltyEnabled,
     noveltyMode:    window._noveltyMode,
-    noveltyLists:   window._noveltyLists.map(l => ({ name: l.name, words: l.words })),
+    noveltyLists:   window._noveltyLists.map(l => ({ name: l.name, words: l.words, types: l.types || undefined })),
   };
 }
 
